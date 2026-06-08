@@ -1,0 +1,145 @@
+{
+  "version": "Notebook/1.0",
+  "items": [
+    {
+      "type": 1,
+      "content": {
+        "json": "## Operations Summary — Executive View\n\n**Audience:** VP Cloud Architect, IT Director, Business Unit Leaders\n\n**Design rule:** Status, trend, confidence. No raw metrics. Answer \"Are we healthy?\" in 10 seconds.\n\n**Owner:** Dr. Tatianna Gilliam — Cloud & AI Architect"
+      },
+      "name": "executive-header"
+    },
+    {
+      "type": 9,
+      "content": {
+        "version": "KqlParameterItem/1.0",
+        "parameters": [
+          {
+            "id": "time-range",
+            "version": "KqlParameterItem/1.0",
+            "name": "TimeRange",
+            "type": 4,
+            "isRequired": true,
+            "value": {
+              "durationMs": 86400000
+            },
+            "typeSettings": {
+              "selectableValues": [
+                { "durationMs": 3600000 },
+                { "durationMs": 86400000 },
+                { "durationMs": 604800000 }
+              ]
+            },
+            "label": "Time Range"
+          }
+        ],
+        "style": "pills",
+        "queryType": 0,
+        "resourceType": "microsoft.operationalinsights/workspaces"
+      },
+      "name": "parameters"
+    },
+    {
+      "type": 1,
+      "content": {
+        "json": "### VM Health Summary"
+      },
+      "name": "health-summary-title"
+    },
+    {
+      "type": 3,
+      "content": {
+        "version": "KqlItem/1.0",
+        "query": "let CpuHealth = Perf\n| where TimeGenerated > ago(1h)\n| where ObjectName == \"Processor\" and CounterName == \"% Processor Time\" and InstanceName == \"_Total\"\n| summarize AvgCPU = avg(CounterValue) by Computer;\nlet MemHealth = Perf\n| where TimeGenerated > ago(2h)\n| where ObjectName == \"Memory\" and CounterName == \"% Committed Bytes In Use\"\n| summarize LatestCommitted = arg_max(TimeGenerated, CounterValue) by Computer\n| extend AvailablePct = 100 - LatestCommitted;\nlet DiskHealth = Perf\n| where TimeGenerated > ago(1h)\n| where ObjectName == \"Logical Disk\" and CounterName == \"% Free Space\" and InstanceName !endswith \"_Total\"\n| summarize MinFree = min(CounterValue) by Computer;\nlet HeartbeatHealth = Heartbeat\n| where TimeGenerated > ago(15m)\n| summarize by Computer;\nlet AllVms = union (CpuHealth | project Computer), (MemHealth | project Computer), (DiskHealth | project Computer) | distinct Computer;\nAllVms\n| join kind=leftouter CpuHealth on Computer\n| join kind=leftouter MemHealth on Computer\n| join kind=leftouter DiskHealth on Computer\n| join kind=leftouter HeartbeatHealth on Computer\n| extend HealthState = case(\n    isnotempty(Computer1) == false, \"Critical\",\n    AvgCPU > 95 or AvailablePct < 5 or MinFree < 5, \"Critical\",\n    AvgCPU > 85 or AvailablePct < 10 or MinFree < 15, \"Warning\",\n    \"Healthy\"\n)\n| summarize Count = count() by HealthState\n| order by HealthState asc",
+        "size": 0,
+        "title": "VMs by Health State",
+        "queryType": 0,
+        "resourceType": "microsoft.operationalinsights/workspaces",
+        "visualization": "piechart",
+        "chartSettings": {
+          "seriesLabelSettings": [
+            { "seriesName": "Healthy", "color": "green" },
+            { "seriesName": "Warning", "color": "orange" },
+            { "seriesName": "Critical", "color": "redBright" }
+          ]
+        }
+      },
+      "name": "health-state-pie"
+    },
+    {
+      "type": 1,
+      "content": {
+        "json": "### Alert Activity"
+      },
+      "name": "alert-activity-title"
+    },
+    {
+      "type": 3,
+      "content": {
+        "version": "KqlItem/1.0",
+        "query": "Alerts\n| where TimeGenerated {TimeRange}\n| extend SeverityTier = case(\n    Severity == 0, \"Sev0 - Critical\",\n    Severity == 1, \"Sev1 - Urgent\",\n    Severity == 2, \"Sev2 - Warning\",\n    Severity == 3, \"Sev3 - Informational\",\n    \"Unknown\"\n)\n| summarize AlertCount = count() by SeverityTier\n| order by SeverityTier asc",
+        "size": 0,
+        "title": "Alerts by Severity Tier",
+        "queryType": 0,
+        "resourceType": "microsoft.operationalinsights/workspaces",
+        "visualization": "barchart"
+      },
+      "name": "alerts-by-severity"
+    },
+    {
+      "type": 1,
+      "content": {
+        "json": "### Top Issues — Monday Morning Call"
+      },
+      "name": "top-issues-title"
+    },
+    {
+      "type": 3,
+      "content": {
+        "version": "KqlItem/1.0",
+        "query": "Alerts\n| where TimeGenerated {TimeRange}\n| extend VmName = tostring(parse_json(tostring(customDimensions)).Computer)\n| summarize AlertCount = count() by VmName\n| top 5 by AlertCount desc\n| project VmName, AlertCount",
+        "size": 0,
+        "title": "Top 5 VMs by Alert Count",
+        "queryType": 0,
+        "resourceType": "microsoft.operationalinsights/workspaces",
+        "visualization": "table",
+        "gridSettings": {
+          "formatters": [
+            {
+              "columnMatch": "AlertCount",
+              "formatter": 8,
+              "formatOptions": {
+                "palette": "redBright"
+              }
+            }
+          ]
+        }
+      },
+      "name": "top-5-vms"
+    },
+    {
+      "type": 1,
+      "content": {
+        "json": "### Agent Compliance\n\nTarget: ≥ 99% heartbeat compliance. Unmonitored VMs are invisible risk — same discipline as inventory accuracy."
+      },
+      "name": "compliance-title"
+    },
+    {
+      "type": 3,
+      "content": {
+        "version": "KqlItem/1.0",
+        "query": "let Expected = Heartbeat\n| where TimeGenerated > ago(7d)\n| summarize by Computer;\nlet Reporting = Heartbeat\n| where TimeGenerated > ago(15m)\n| summarize by Computer;\nprint TotalVms = toscalar(Expected | count),\n    Reporting = toscalar(Reporting | count),\n    NotReporting = toscalar(Expected | join kind=leftanti Reporting on Computer | count),\n    CompliancePct = round(100.0 * toscalar(Reporting | count) / toscalar(Expected | count), 2)",
+        "size": 0,
+        "title": "Heartbeat Compliance",
+        "queryType": 0,
+        "resourceType": "microsoft.operationalinsights/workspaces",
+        "visualization": "table"
+      },
+      "name": "heartbeat-compliance"
+    }
+  ],
+  "isLocked": false,
+  "fallbackResourceIds": [
+    "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-monitoring-prod/providers/Microsoft.OperationalInsights/workspaces/law-ops-prod-eastus"
+  ],
+  "$schema": "https://github.com/Microsoft/Application-Insights-Workbooks/blob/master/schema/workbook.json"
+}

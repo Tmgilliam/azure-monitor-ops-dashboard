@@ -1,0 +1,251 @@
+// =============================================================================
+// vm-health-queries.kql
+// Production KQL queries for VM health monitoring — ~1,900 server estate
+//
+// Author: Dr. Tatianna Gilliam — Cloud & AI Architect
+// Workspace: law-ops-prod-* (Production tier)
+//
+// OPERATIONS NOTE: These queries power the Operations Workbook (VM health grid)
+// and feed the Executive Workbook (aggregated health counts). Operators inherit
+// these queries — read the comments before modifying thresholds.
+// =============================================================================
+
+
+// =============================================================================
+// QUERY 1: VM CPU Health Summary
+// =============================================================================
+// WHAT IT DETECTS: VMs with sustained high CPU over the last hour.
+// WHY IT MATTERS: CPU above 85% for extended periods indicates capacity
+//   constraints, runaway processes, or misconfigured scheduled tasks. On the
+//   Monday morning call, "which VMs are hot?" is always the first question
+//   after a noisy night. This query answers it in one table.
+// OPERATIONAL USE: Operations workbook — VM health grid, sorted by severity.
+//   Executive workbook — count of VMs where AlertFlag != "OK".
+// THRESHOLD NOTE: 85% for 1-hour average avoids alerting on backup windows
+//   that spike CPU for 5-10 minutes. Pair with the 15-minute metric alert
+//   in alert-rules.bicep for paging decisions.
+// =============================================================================
+
+Perf
+| where TimeGenerated > ago(1h)
+| where ObjectName == "Processor"
+    and CounterName == "% Processor Time"
+    and InstanceName == "_Total"
+| summarize
+    AvgCPU = round(avg(CounterValue), 2),
+    MaxCPU = round(max(CounterValue), 2),
+    SampleCount = count()
+    by Computer, _ResourceId
+| extend VmName = Computer
+| extend ResourceGroup = tostring(split(_ResourceId, "/")[4])
+| extend AlertFlag = iff(AvgCPU > 85, "Above Threshold", "OK")
+| extend HealthState = case(
+    AvgCPU > 95, "Critical",
+    AvgCPU > 85, "Warning",
+    "Healthy"
+)
+| project VmName, ResourceGroup, AvgCPU, MaxCPU, AlertFlag, HealthState, SampleCount
+| order by AvgCPU desc
+
+
+// =============================================================================
+// QUERY 2: Memory Pressure Detection
+// =============================================================================
+// WHAT IT DETECTS: VMs with critically low available memory over the last
+//   2 hours, with trend direction (improving, degrading, or stable).
+// WHY IT MATTERS: Memory exhaustion kills services silently — IIS worker
+//   recycling, SQL connection drops, Java OOM kills. CPU may look fine while
+//   memory is dying. Trend direction tells the operator "is this getting
+//   worse?" without opening a second chart.
+// OPERATIONAL USE: Operations workbook — memory column with trend arrow.
+//   A VM at 8% available and degrading gets prioritized over one at 8%
+//   and improving (GC cycle or batch job completing).
+// THRESHOLD NOTE: 10% available memory aligns with the Sev1 alert rule.
+//   We derive available % from "% Committed Bytes In Use" (100 - committed).
+// =============================================================================
+
+Perf
+| where TimeGenerated > ago(2h)
+| where ObjectName == "Memory"
+    and CounterName == "% Committed Bytes In Use"
+| summarize
+    AvgCommittedPct = round(avg(CounterValue), 2),
+    LatestCommittedPct = round(arg_max(TimeGenerated, CounterValue), 2),
+    EarliestCommittedPct = round(arg_min(TimeGenerated, CounterValue), 2)
+    by Computer, _ResourceId
+| extend VmName = Computer
+| extend ResourceGroup = tostring(split(_ResourceId, "/")[4])
+| extend AvailableMemoryPct = round(100 - LatestCommittedPct, 2)
+| extend TrendDirection = case(
+    LatestCommittedPct > AvgCommittedPct + 5, "Degrading",
+    LatestCommittedPct < AvgCommittedPct - 5, "Improving",
+    "Stable"
+)
+| extend AlertFlag = iff(AvailableMemoryPct < 10, "Below Threshold", "OK")
+| extend HealthState = case(
+    AvailableMemoryPct < 5, "Critical",
+    AvailableMemoryPct < 10, "Warning",
+    "Healthy"
+)
+| project VmName, ResourceGroup, AvailableMemoryPct, AvgCommittedPct, TrendDirection, AlertFlag, HealthState
+| order by AvailableMemoryPct asc
+
+
+// =============================================================================
+// QUERY 3: Disk Space Critical Alerts
+// =============================================================================
+// WHAT IT DETECTS: Disk drives below 15% free space, with projected days
+//   until full based on linear consumption rate over the last 7 days.
+// WHY IT MATTERS: Disk full is 100% predictable and 100% preventable. The
+//   15% threshold provides days of lead time for expansion or cleanup. Days-
+//   until-full projection tells capacity planning "when" not just "how bad."
+// OPERATIONAL USE: Operations workbook — disk panel with drive letter.
+//   Capacity workbook — growth projection tab.
+// THRESHOLD NOTE: 15% is Sev2 (ticket). Below 5% escalates to Sev1 in the
+//   alert rule. Extrapolation assumes linear growth — validate for databases
+//   with sudden bulk loads.
+// =============================================================================
+
+let LookbackDays = 7d;
+let CriticalThresholdPct = 15;
+Perf
+| where TimeGenerated > ago(LookbackDays)
+| where ObjectName == "Logical Disk"
+    and CounterName == "% Free Space"
+    and InstanceName !endswith "_Total"
+    and InstanceName != "HarddiskVolume1"  // exclude boot partition noise on some SKUs
+| summarize
+    LatestFreePct = round(arg_max(TimeGenerated, CounterValue), 2),
+    AvgFreePct = round(avg(CounterValue), 2),
+    MinFreePct = round(min(CounterValue), 2),
+    FirstFreePct = round(arg_min(TimeGenerated, CounterValue), 2),
+    FirstTimestamp = min(TimeGenerated),
+    LatestTimestamp = max(TimeGenerated)
+    by Computer, DriveLetter = InstanceName, _ResourceId
+| extend VmName = Computer
+| extend ResourceGroup = tostring(split(_ResourceId, "/")[4])
+| extend HoursElapsed = datetime_diff('hour', LatestTimestamp, FirstTimestamp)
+| extend FreePctChange = FirstFreePct - LatestFreePct  // positive = disk filling
+| extend DailyConsumptionPct = iff(HoursElapsed > 0, (FreePctChange / todouble(HoursElapsed)) * 24, 0.0)
+| extend ProjectedDaysUntilFull = iff(
+    DailyConsumptionPct > 0 and LatestFreePct > 0,
+    round(LatestFreePct / DailyConsumptionPct, 1),
+    -1.0  // -1 = not consuming or insufficient data
+)
+| extend AlertFlag = iff(LatestFreePct < CriticalThresholdPct, "Below Threshold", "OK")
+| extend HealthState = case(
+    LatestFreePct < 5, "Critical",
+    LatestFreePct < CriticalThresholdPct, "Warning",
+    "Healthy"
+)
+| where AlertFlag == "Below Threshold" or LatestFreePct < 25  // show warning zone for capacity planning
+| project VmName, ResourceGroup, DriveLetter, LatestFreePct, MinFreePct, DailyConsumptionPct, ProjectedDaysUntilFull, AlertFlag, HealthState
+| order by ProjectedDaysUntilFull asc, LatestFreePct asc
+
+
+// =============================================================================
+// QUERY 4: Service Health Events
+// =============================================================================
+// WHAT IT DETECTS: Windows service crashes and unexpected stops in the last
+//   24 hours (Event ID 7034 = service crashed, 7036 = service entered stopped).
+// WHY IT MATTERS: A service crash may not breach CPU or memory thresholds.
+//   Overnight batch failures show up here first. On the Monday morning call,
+//   "any services die over the weekend?" is answered by this query.
+// OPERATIONAL USE: Operations workbook — service events panel with link to
+//   service-restart-runbook. Pair with alert rule for repeating 7034 events.
+// EVENT ID REFERENCE:
+//   7034 — Service crashed unexpectedly (investigate immediately)
+//   7036 — Service entered stopped state (may be planned maintenance)
+// =============================================================================
+
+Event
+| where TimeGenerated > ago(24h)
+| where EventLog == "System"
+    and Source == "Service Control Manager"
+    and EventID in (7034, 7036)
+| extend VmName = Computer
+| extend ServiceName = extract(@"service ""([^""]+)""", 1, RenderedDescription)
+| extend ServiceName = iff(isempty(ServiceName), extract(@"service (\S+)", 1, RenderedDescription), ServiceName)
+| extend EventType = case(
+    EventID == 7034, "Service Crashed",
+    EventID == 7036, "Service Stopped",
+    "Unknown"
+)
+| extend Severity = iff(EventID == 7034, "High", "Medium")
+| project TimeGenerated, VmName, EventID, EventType, ServiceName, Severity, RenderedDescription
+| order by TimeGenerated desc
+
+
+// =============================================================================
+// QUERY 5: Operations Summary — Executive View
+// =============================================================================
+// WHAT IT DETECTS: Aggregated health state across the entire VM estate,
+//   top 5 VMs by alert count, and total alerts by severity tier.
+// WHY IT MATTERS: Executives do not read VM-level CPU charts. They need:
+//   "How many VMs are healthy? How many incidents last night? What should
+//   I worry about?" This query powers the Ops Summary Workbook — the view
+//   shown on the Monday morning planning call.
+// OPERATIONAL USE: Executive workbook ONLY. Do not add drill-down complexity
+//   here — link to the Operations workbook for detail.
+// DESIGN RULE: Status, trend, confidence. No raw metrics.
+// =============================================================================
+
+// --- Part A: VM health state counts ---
+let CpuHealth = Perf
+| where TimeGenerated > ago(1h)
+| where ObjectName == "Processor" and CounterName == "% Processor Time" and InstanceName == "_Total"
+| summarize AvgCPU = avg(CounterValue) by Computer;
+let MemHealth = Perf
+| where TimeGenerated > ago(2h)
+| where ObjectName == "Memory" and CounterName == "% Committed Bytes In Use"
+| summarize LatestCommittedPct = arg_max(TimeGenerated, CounterValue) by Computer
+| extend AvailableMemoryPct = 100 - LatestCommittedPct;
+let DiskHealth = Perf
+| where TimeGenerated > ago(1h)
+| where ObjectName == "Logical Disk" and CounterName == "% Free Space" and InstanceName !endswith "_Total"
+| summarize MinFreePct = min(CounterValue) by Computer;
+let HeartbeatHealth = Heartbeat
+| where TimeGenerated > ago(15m)
+| summarize LastHeartbeat = max(TimeGenerated) by Computer
+| extend IsReporting = true;
+let AllVms = union
+    (CpuHealth | project Computer),
+    (MemHealth | project Computer),
+    (DiskHealth | project Computer)
+| distinct Computer;
+let VmHealth = AllVms
+| join kind=leftouter (CpuHealth) on Computer
+| join kind=leftouter (MemHealth) on Computer
+| join kind=leftouter (DiskHealth) on Computer
+| join kind=leftouter (HeartbeatHealth) on Computer
+| extend HealthState = case(
+    isnotempty(IsReporting) == false, "Critical",       // no heartbeat
+    AvgCPU > 95 or AvailableMemoryPct < 5 or MinFreePct < 5, "Critical",
+    AvgCPU > 85 or AvailableMemoryPct < 10 or MinFreePct < 15, "Warning",
+    "Healthy"
+);
+print Section = "VM Health State Summary", Healthy = toscalar(VmHealth | where HealthState == "Healthy" | count),
+    Warning = toscalar(VmHealth | where HealthState == "Warning" | count),
+    Critical = toscalar(VmHealth | where HealthState == "Critical" | count),
+    TotalVms = toscalar(VmHealth | count);
+// --- Part B: Top 5 VMs by alert count (last 24h) ---
+Alerts
+| where TimeGenerated > ago(24h)
+| extend VmName = tostring(parse_json(tostring(customDimensions)).Computer)
+| extend VmName = iff(isempty(VmName), tostring(parse_json(tostring(customDimensions))._ResourceId), VmName)
+| summarize AlertCount = count() by VmName
+| top 5 by AlertCount desc
+| project Section = "Top 5 VMs by Alert Count", VmName, AlertCount;
+// --- Part C: Total alerts by severity tier (last 24h) ---
+Alerts
+| where TimeGenerated > ago(24h)
+| summarize AlertCount = count() by Severity
+| extend SeverityTier = case(
+    Severity == 0, "Sev0 - Critical",
+    Severity == 1, "Sev1 - Urgent",
+    Severity == 2, "Sev2 - Warning",
+    Severity == 3, "Sev3 - Informational",
+    "Unknown"
+)
+| project Section = "Alerts by Severity", SeverityTier, AlertCount
+| order by Severity asc

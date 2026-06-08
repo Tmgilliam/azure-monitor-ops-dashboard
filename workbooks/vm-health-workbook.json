@@ -1,0 +1,178 @@
+{
+  "version": "Notebook/1.0",
+  "items": [
+    {
+      "type": 1,
+      "content": {
+        "json": "## VM Health — Operations View\n\n**Audience:** Cloud Operations Engineers, NOC, Shift Leads\n\n**Design rule:** Status, trend, recommended action. Every red cell links to a runbook.\n\n**Owner:** Dr. Tatianna Gilliam — Cloud & AI Architect"
+      },
+      "name": "ops-header"
+    },
+    {
+      "type": 9,
+      "content": {
+        "version": "KqlParameterItem/1.0",
+        "parameters": [
+          {
+            "id": "time-range",
+            "version": "KqlParameterItem/1.0",
+            "name": "TimeRange",
+            "type": 4,
+            "isRequired": true,
+            "value": {
+              "durationMs": 3600000
+            },
+            "typeSettings": {
+              "selectableValues": [
+                { "durationMs": 3600000 },
+                { "durationMs": 14400000 },
+                { "durationMs": 86400000 }
+              ]
+            },
+            "label": "Time Range"
+          },
+          {
+            "id": "health-filter",
+            "version": "KqlParameterItem/1.0",
+            "name": "HealthFilter",
+            "type": 2,
+            "isRequired": false,
+            "multiSelect": true,
+            "quote": "'",
+            "delimiter": ",",
+            "value": ["Healthy", "Warning", "Critical"],
+            "typeSettings": {
+              "additionalResourceOptions": [],
+              "showDefault": false
+            },
+            "jsonData": "[{\"value\":\"Healthy\",\"label\":\"Healthy\"},{\"value\":\"Warning\",\"label\":\"Warning\"},{\"value\":\"Critical\",\"label\":\"Critical\"}]",
+            "label": "Health State"
+          }
+        ],
+        "style": "pills",
+        "queryType": 0,
+        "resourceType": "microsoft.operationalinsights/workspaces"
+      },
+      "name": "parameters"
+    },
+    {
+      "type": 1,
+      "content": {
+        "json": "### VM Health Grid"
+      },
+      "name": "health-grid-title"
+    },
+    {
+      "type": 3,
+      "content": {
+        "version": "KqlItem/1.0",
+        "query": "Perf\n| where TimeGenerated > ago(1h)\n| where ObjectName == \"Processor\" and CounterName == \"% Processor Time\" and InstanceName == \"_Total\"\n| summarize AvgCPU = round(avg(CounterValue), 1) by Computer, _ResourceId\n| join kind=leftouter (\n    Perf\n    | where TimeGenerated > ago(2h)\n    | where ObjectName == \"Memory\" and CounterName == \"% Committed Bytes In Use\"\n    | summarize LatestCommitted = arg_max(TimeGenerated, CounterValue) by Computer\n    | extend AvailableMemPct = round(100 - LatestCommitted, 1)\n) on Computer\n| join kind=leftouter (\n    Perf\n    | where TimeGenerated > ago(1h)\n    | where ObjectName == \"Logical Disk\" and CounterName == \"% Free Space\" and InstanceName !endswith \"_Total\"\n    | summarize MinDiskFree = round(min(CounterValue), 1) by Computer\n) on Computer\n| join kind=leftouter (\n    Heartbeat\n    | where TimeGenerated > ago(15m)\n    | summarize by Computer\n    | extend HeartbeatOK = \"Yes\"\n) on Computer\n| extend VmName = Computer\n| extend ResourceGroup = tostring(split(_ResourceId, \"/\")[4])\n| extend HealthState = case(\n    HeartbeatOK != \"Yes\", \"Critical\",\n    AvgCPU > 95 or AvailableMemPct < 5 or MinDiskFree < 5, \"Critical\",\n    AvgCPU > 85 or AvailableMemPct < 10 or MinDiskFree < 15, \"Warning\",\n    \"Healthy\"\n)\n| extend Runbook = case(\n    HealthState == \"Critical\", \"vm-restart-runbook.ps1\",\n    HealthState == \"Warning\", \"Review / disk-cleanup-runbook.ps1\",\n    \"None\"\n)\n| where HealthState in ({HealthFilter})\n| project VmName, ResourceGroup, HealthState, AvgCPU, AvailableMemPct, MinDiskFree, HeartbeatOK, Runbook\n| order by HealthState desc, AvgCPU desc",
+        "size": 0,
+        "title": "VM Health Grid",
+        "queryType": 0,
+        "resourceType": "microsoft.operationalinsights/workspaces",
+        "visualization": "table",
+        "gridSettings": {
+          "formatters": [
+            {
+              "columnMatch": "HealthState",
+              "formatter": 18,
+              "formatOptions": {
+                "thresholdsOptions": "colors",
+                "thresholdsGrid": [
+                  { "operator": "==", "thresholdValue": "Healthy", "representation": "green", "text": "Healthy" },
+                  { "operator": "==", "thresholdValue": "Warning", "representation": "yellow", "text": "Warning" },
+                  { "operator": "==", "thresholdValue": "Critical", "representation": "redBright", "text": "Critical" }
+                ]
+              }
+            },
+            {
+              "columnMatch": "AvgCPU",
+              "formatter": 8,
+              "formatOptions": {
+                "min": 0,
+                "max": 100,
+                "palette": "blueRed"
+              }
+            }
+          ],
+          "rowLimit": 5000,
+          "labelSettings": [
+            { "columnId": "VmName", "label": "VM Name" },
+            { "columnId": "AvgCPU", "label": "Avg CPU %" },
+            { "columnId": "AvailableMemPct", "label": "Avail Memory %" },
+            { "columnId": "MinDiskFree", "label": "Min Disk Free %" },
+            { "columnId": "HeartbeatOK", "label": "Heartbeat" },
+            { "columnId": "Runbook", "label": "Runbook" }
+          ]
+        }
+      },
+      "name": "vm-health-grid"
+    },
+    {
+      "type": 1,
+      "content": {
+        "json": "### Service Events (Last 24 Hours)"
+      },
+      "name": "service-events-title"
+    },
+    {
+      "type": 3,
+      "content": {
+        "version": "KqlItem/1.0",
+        "query": "Event\n| where TimeGenerated > ago(24h)\n| where EventLog == \"System\" and Source == \"Service Control Manager\" and EventID in (7034, 7036)\n| extend ServiceName = extract(@\"service \\\"([^\\\"]+)\\\"\", 1, RenderedDescription)\n| extend EventType = iff(EventID == 7034, \"Crashed\", \"Stopped\")\n| project TimeGenerated, Computer, EventType, ServiceName, RenderedDescription\n| order by TimeGenerated desc\n| take 50",
+        "size": 0,
+        "title": "Service Health Events",
+        "queryType": 0,
+        "resourceType": "microsoft.operationalinsights/workspaces",
+        "visualization": "table"
+      },
+      "name": "service-events"
+    },
+    {
+      "type": 1,
+      "content": {
+        "json": "### Alert Trends"
+      },
+      "name": "alert-trends-title"
+    },
+    {
+      "type": 3,
+      "content": {
+        "version": "KqlItem/1.0",
+        "query": "Alerts\n| where TimeGenerated > ago(7d)\n| extend SeverityTier = case(Severity == 0, \"Sev0\", Severity == 1, \"Sev1\", Severity == 2, \"Sev2\", \"Sev3\")\n| summarize AlertCount = count() by SeverityTier, Hour = bin(TimeGenerated, 1h)\n| order by Hour asc",
+        "size": 0,
+        "title": "Alert Volume Trend (7 Days)",
+        "queryType": 0,
+        "resourceType": "microsoft.operationalinsights/workspaces",
+        "visualization": "timechart"
+      },
+      "name": "alert-trends"
+    },
+    {
+      "type": 1,
+      "content": {
+        "json": "### Capacity — Disk Days Until Full"
+      },
+      "name": "capacity-title"
+    },
+    {
+      "type": 3,
+      "content": {
+        "version": "KqlItem/1.0",
+        "query": "let Lookback = 7d;\nPerf\n| where TimeGenerated > ago(Lookback)\n| where ObjectName == \"Logical Disk\" and CounterName == \"% Free Space\" and InstanceName !endswith \"_Total\"\n| summarize LatestFree = arg_max(TimeGenerated, CounterValue), FirstFree = arg_min(TimeGenerated, CounterValue), FirstTs = min(TimeGenerated), LatestTs = max(TimeGenerated) by Computer, DriveLetter = InstanceName\n| extend Hours = datetime_diff(\"hour\", LatestTs, FirstTs)\n| extend DailyRate = iff(Hours > 0, (FirstFree - LatestFree) / todouble(Hours) * 24, 0.0)\n| extend DaysUntilFull = iff(DailyRate > 0, round(LatestFree / DailyRate, 1), -1.0)\n| where LatestFree < 25\n| project Computer, DriveLetter, LatestFree, DaysUntilFull\n| order by DaysUntilFull asc",
+        "size": 0,
+        "title": "Disk Capacity Forecast",
+        "queryType": 0,
+        "resourceType": "microsoft.operationalinsights/workspaces",
+        "visualization": "table"
+      },
+      "name": "disk-capacity"
+    }
+  ],
+  "isLocked": false,
+  "fallbackResourceIds": [
+    "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-monitoring-prod/providers/Microsoft.OperationalInsights/workspaces/law-ops-prod-eastus"
+  ],
+  "$schema": "https://github.com/Microsoft/Application-Insights-Workbooks/blob/master/schema/workbook.json"
+}

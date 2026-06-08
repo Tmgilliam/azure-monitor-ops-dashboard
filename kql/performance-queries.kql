@@ -1,0 +1,72 @@
+// =============================================================================
+// performance-queries.kql
+// Capacity and performance trending queries for planning and rightsizing
+//
+// Author: Dr. Tatianna Gilliam — Cloud & AI Architect
+// Audience: Capacity workbook tab — platform team and FinOps
+// =============================================================================
+
+
+// =============================================================================
+// QUERY: 30-Day CPU Trend by Resource Group
+// WHAT: Average daily CPU by resource group for capacity planning.
+// WHY: Rightsizing decisions need trend, not snapshots. A VM at 40% CPU
+//   today but 70% and climbing needs attention before the next migration wave.
+// =============================================================================
+
+Perf
+| where TimeGenerated > ago(30d)
+| where ObjectName == "Processor"
+    and CounterName == "% Processor Time"
+    and InstanceName == "_Total"
+| extend ResourceGroup = tostring(split(_ResourceId, "/")[4])
+| summarize AvgCPU = round(avg(CounterValue), 2) by ResourceGroup, Day = bin(TimeGenerated, 1d)
+| order by Day asc, AvgCPU desc
+
+
+// =============================================================================
+// QUERY: Memory Trend — VMs with Declining Available Memory
+// WHAT: VMs where available memory has dropped > 15% over 14 days.
+// WHY: Memory leaks and data growth are slow failures. This query catches
+//   the trend before the Sev1 alert fires.
+// =============================================================================
+
+let StartWindow = 14d;
+Perf
+| where TimeGenerated > ago(StartWindow)
+| where ObjectName == "Memory" and CounterName == "% Committed Bytes In Use"
+| summarize
+    StartCommitted = round(avgif(CounterValue, TimeGenerated < ago(7d)), 2),
+    EndCommitted = round(avgif(CounterValue, TimeGenerated >= ago(7d)), 2)
+    by Computer, _ResourceId
+| extend StartAvailable = round(100 - StartCommitted, 2)
+| extend EndAvailable = round(100 - EndCommitted, 2)
+| extend AvailableChange = round(EndAvailable - StartAvailable, 2)
+| where AvailableChange < -15
+| extend VmName = Computer
+| extend ResourceGroup = tostring(split(_ResourceId, "/")[4])
+| project VmName, ResourceGroup, StartAvailable, EndAvailable, AvailableChange
+| order by AvailableChange asc
+
+
+// =============================================================================
+// QUERY: Disk I/O Hotspots
+// WHAT: Top VMs by combined disk reads + writes per second (last 24h).
+// WHY: High I/O may indicate storage tier mismatch or need for premium disks.
+//   Capacity planning uses this to identify workloads for disk tier optimization.
+// =============================================================================
+
+Perf
+| where TimeGenerated > ago(24h)
+| where ObjectName == "Logical Disk"
+    and CounterName in ("Disk Reads/sec", "Disk Writes/sec")
+    and InstanceName !endswith "_Total"
+| summarize TotalIO = round(sum(CounterValue), 2) by Computer, _ResourceId, CounterName
+| summarize TotalReads = sumif(TotalIO, CounterName == "Disk Reads/sec"),
+             TotalWrites = sumif(TotalIO, CounterName == "Disk Writes/sec")
+    by Computer, _ResourceId
+| extend CombinedIO = TotalReads + TotalWrites
+| extend VmName = Computer
+| extend ResourceGroup = tostring(split(_ResourceId, "/")[4])
+| top 20 by CombinedIO desc
+| project VmName, ResourceGroup, TotalReads, TotalWrites, CombinedIO

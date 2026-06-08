@@ -1,0 +1,92 @@
+// =============================================================================
+// security-queries.kql
+// Security-relevant log queries for operations monitoring
+//
+// Author: Dr. Tatianna Gilliam — Cloud & AI Architect
+// Audience: Operations workbook — security panel; feeds Sev1 log alerts
+// NOTE: These complement — not replace — Microsoft Defender for Cloud
+// =============================================================================
+
+
+// =============================================================================
+// QUERY: Repeated Authentication Failures
+// WHAT: 10+ failed logon attempts (Event ID 4625) from same source in 5 min.
+// WHY: Brute-force and credential stuffing do not breach CPU thresholds.
+//   Early detection prevents account compromise before lateral movement.
+// OPERATIONAL OUTCOME: Sev1 alert to security ops; not a CPU alert.
+// =============================================================================
+
+SecurityEvent
+| where TimeGenerated > ago(1h)
+| where EventID == 4625
+| extend SourceIP = tostring(parse_xml(EventData).EventData.Data[19]['#text'])
+| extend TargetAccount = tostring(parse_xml(EventData).EventData.Data[5]['#text'])
+| summarize FailedAttempts = count(),
+            AffectedVMs = make_set(Computer),
+            TargetAccounts = make_set(TargetAccount)
+    by SourceIP, bin(TimeGenerated, 5m)
+| where FailedAttempts >= 10
+| project TimeGenerated, SourceIP, FailedAttempts, AffectedVMs, TargetAccounts
+| order by FailedAttempts desc
+
+
+// =============================================================================
+// QUERY: Service Crash Loop Detection
+// WHAT: Services that crashed (7034) more than 3 times in 1 hour on same VM.
+// WHY: A single service crash is Sev2. A crash loop indicates instability
+//   that will cause application outage even if CPU and memory look fine.
+// =============================================================================
+
+Event
+| where TimeGenerated > ago(1h)
+| where EventLog == "System"
+    and Source == "Service Control Manager"
+    and EventID == 7034
+| extend ServiceName = extract(@"service ""([^""]+)""", 1, RenderedDescription)
+| summarize CrashCount = count() by Computer, ServiceName, bin(TimeGenerated, 1h)
+| where CrashCount >= 3
+| extend VmName = Computer
+| project TimeGenerated, VmName, ServiceName, CrashCount
+| order by CrashCount desc
+
+
+// =============================================================================
+// QUERY: Disk Hardware Errors
+// WHAT: System log disk errors (Event ID 7, 11, 15) in last 24 hours.
+// WHY: SMART and disk controller errors precede disk failure by hours or days.
+//   This is Sev0 — page immediately. Disk full is predictable; disk death is not.
+// =============================================================================
+
+Event
+| where TimeGenerated > ago(24h)
+| where EventLog == "System"
+    and EventID in (7, 11, 15)
+| extend VmName = Computer
+| extend ErrorType = case(
+    EventID == 7, "Disk Bad Sector (Event 7)",
+    EventID == 11, "Disk Controller Error (Event 11)",
+    EventID == 15, "Disk Not Ready (Event 15)",
+    "Unknown"
+)
+| project TimeGenerated, VmName, EventID, ErrorType, RenderedDescription
+| order by TimeGenerated desc
+
+
+// =============================================================================
+// QUERY: Agent Compliance Gap — Unmonitored VMs
+// WHAT: VMs that sent heartbeat in last 7 days but not in last 15 minutes.
+// WHY: 98% inventory accuracy means nothing is invisible. A VM without
+//   heartbeat is a monitoring blind spot — same as an untagged asset.
+// OPERATIONAL OUTCOME: Daily compliance report to platform team.
+// =============================================================================
+
+let MonitoredVms = Heartbeat
+| where TimeGenerated > ago(7d)
+| summarize LastHeartbeat = max(TimeGenerated) by Computer, _ResourceId, OSType;
+MonitoredVms
+| where LastHeartbeat < ago(15m)
+| extend MinutesSinceHeartbeat = datetime_diff('minute', now(), LastHeartbeat)
+| extend VmName = Computer
+| extend ResourceGroup = tostring(split(_ResourceId, "/")[4])
+| project VmName, ResourceGroup, OSType, LastHeartbeat, MinutesSinceHeartbeat
+| order by MinutesSinceHeartbeat desc
