@@ -18,7 +18,7 @@ httpx>=0.27.0
 opencensus-ext-azure>=1.1.13
 opentelemetry-api>=1.23.0
 opentelemetry-sdk>=1.23.0
-opentelemetry-instrumentation-azure-functions>=0.43b0
+opentelemetry-instrumentation>=0.43b0
 
 # Utilities
 pydantic>=2.6.0

@@ -52,10 +52,12 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Bicep
-        uses: azure/setup-bicep@v0.1.0
+      - name: Setup Azure CLI
+        uses: azure/CLI@v2
         with:
-          version: 'latest'
+          inlineScript: |
+            az bicep install
+            az bicep version
 
       - name: Lint Bicep
         run: |
@@ -228,13 +230,19 @@ jobs:
     name: Notify
     runs-on: ubuntu-latest
     needs: [deploy-dev, deploy-staging, deploy-prod]
-    if: always()
+    if: always() && vars.ENABLE_SLACK_NOTIFICATIONS == 'true'
     steps:
       - name: Send Notification
         uses: 8398a7/action-slack@v3
-        if: always()
+        if: always() && secrets.SLACK_WEBHOOK_URL != ''
         with:
           status: ${{ job.status }}
           fields: repo,message,commit,author,action,eventName,ref,workflow
         env:
           SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+      
+      - name: Log Status (No Slack)
+        if: secrets.SLACK_WEBHOOK_URL == ''
+        run: |
+          echo "Deployment workflow completed"
+          echo "Status: ${{ needs.deploy-dev.result }} (dev), ${{ needs.deploy-staging.result }} (staging), ${{ needs.deploy-prod.result }} (prod)"
