@@ -1,0 +1,172 @@
+# Backstage Software Catalog - Azure Operations Platform
+# https://backstage.io/docs/features/software-catalog/
+
+apiVersion: backstage.io/v1alpha1
+kind: System
+metadata:
+  name: azure-ops-platform
+  description: Enterprise Azure Operations and Monitoring Platform
+  annotations:
+    backstage.io/techdocs-ref: dir:.
+    github.com/project-slug: enterprise/azure-ops-platform
+    azure.com/subscription-id: ${AZURE_SUBSCRIPTION_ID}
+  tags:
+    - azure
+    - monitoring
+    - operations
+    - enterprise
+  links:
+    - url: https://portal.azure.com
+      title: Azure Portal
+      icon: cloud
+    - url: https://dev.azure.com/enterprise/azure-ops-platform
+      title: Azure DevOps
+      icon: dashboard
+spec:
+  owner: platform-engineering
+  domain: cloud-operations
+
+---
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: monitoring-infrastructure
+  description: Log Analytics, Application Insights, and Data Collection infrastructure
+  annotations:
+    backstage.io/techdocs-ref: dir:../../docs
+    azure.com/resource-group: rg-ops-platform-monitoring-eastus
+  tags:
+    - bicep
+    - monitoring
+    - log-analytics
+spec:
+  type: infrastructure
+  lifecycle: production
+  owner: platform-engineering
+  system: azure-ops-platform
+  dependsOn:
+    - component:networking-infrastructure
+    - component:security-infrastructure
+  providesApis:
+    - azure-monitor-api
+
+---
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: networking-infrastructure
+  description: Hub-spoke network topology with Azure Firewall and Bastion
+  annotations:
+    azure.com/resource-group: rg-ops-platform-networking-eastus
+  tags:
+    - bicep
+    - networking
+    - firewall
+    - hub-spoke
+spec:
+  type: infrastructure
+  lifecycle: production
+  owner: platform-engineering
+  system: azure-ops-platform
+
+---
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: security-infrastructure
+  description: Key Vault, Defender for Cloud, and security baseline
+  annotations:
+    azure.com/resource-group: rg-ops-platform-security-eastus
+  tags:
+    - bicep
+    - security
+    - key-vault
+    - defender
+spec:
+  type: infrastructure
+  lifecycle: production
+  owner: platform-engineering
+  system: azure-ops-platform
+  dependsOn:
+    - component:networking-infrastructure
+
+---
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: alert-processor
+  description: Azure Functions app for processing alerts and auto-remediation
+  annotations:
+    azure.com/function-app: func-ops-platform-remediation-eastus
+  tags:
+    - python
+    - azure-functions
+    - serverless
+spec:
+  type: service
+  lifecycle: production
+  owner: platform-engineering
+  system: azure-ops-platform
+  dependsOn:
+    - component:monitoring-infrastructure
+    - component:security-infrastructure
+  consumesApis:
+    - azure-monitor-api
+
+---
+apiVersion: backstage.io/v1alpha1
+kind: API
+metadata:
+  name: azure-monitor-api
+  description: Azure Monitor API for querying logs and metrics
+  tags:
+    - rest
+    - azure
+spec:
+  type: openapi
+  lifecycle: production
+  owner: platform-engineering
+  system: azure-ops-platform
+  definition: |
+    openapi: 3.0.0
+    info:
+      title: Azure Monitor Query API
+      version: 2023-10-01
+    paths:
+      /workspaces/{workspaceId}/query:
+        post:
+          summary: Execute Log Analytics query
+          parameters:
+            - name: workspaceId
+              in: path
+              required: true
+              schema:
+                type: string
+
+---
+apiVersion: backstage.io/v1alpha1
+kind: Resource
+metadata:
+  name: log-analytics-workspace
+  description: Central Log Analytics workspace for telemetry
+  annotations:
+    azure.com/resource-id: /subscriptions/{sub}/resourceGroups/rg-ops-platform-monitoring-eastus/providers/Microsoft.OperationalInsights/workspaces/law-ops-platform-prod-eastus
+spec:
+  type: database
+  owner: platform-engineering
+  system: azure-ops-platform
+
+---
+apiVersion: backstage.io/v1alpha1
+kind: Group
+metadata:
+  name: platform-engineering
+  description: Platform Engineering Team
+spec:
+  type: team
+  profile:
+    displayName: Platform Engineering
+    email: platform-engineering@example.com
+  children: []
+  members:
+    - user:default/tatianna.gilliam

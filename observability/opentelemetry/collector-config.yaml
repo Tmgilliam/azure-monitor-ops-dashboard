@@ -1,0 +1,150 @@
+# OpenTelemetry Collector Configuration
+# Enterprise-grade telemetry pipeline for Azure Operations Platform
+
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+  prometheus:
+    config:
+      scrape_configs:
+        - job_name: 'azure-ops-platform'
+          scrape_interval: 30s
+          static_configs:
+            - targets: ['localhost:9090']
+
+  hostmetrics:
+    collection_interval: 60s
+    scrapers:
+      cpu:
+        metrics:
+          system.cpu.utilization:
+            enabled: true
+      memory:
+        metrics:
+          system.memory.utilization:
+            enabled: true
+      disk:
+        metrics:
+          system.disk.io:
+            enabled: true
+      network:
+        metrics:
+          system.network.io:
+            enabled: true
+
+  azuremonitor:
+    subscription_id: ${AZURE_SUBSCRIPTION_ID}
+    tenant_id: ${AZURE_TENANT_ID}
+    client_id: ${AZURE_CLIENT_ID}
+    client_secret: ${AZURE_CLIENT_SECRET}
+    resource_groups:
+      - rg-ops-platform-*
+    services:
+      - Microsoft.Compute/virtualMachines
+      - Microsoft.OperationalInsights/workspaces
+      - Microsoft.Insights/components
+
+processors:
+  batch:
+    send_batch_size: 10000
+    timeout: 10s
+
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 1000
+    spike_limit_mib: 200
+
+  resourcedetection:
+    detectors:
+      - env
+      - azure
+    timeout: 5s
+    override: false
+
+  attributes:
+    actions:
+      - key: environment
+        value: ${ENVIRONMENT}
+        action: upsert
+      - key: service.namespace
+        value: azure-ops-platform
+        action: upsert
+
+  filter:
+    metrics:
+      exclude:
+        match_type: regexp
+        metric_names:
+          - .*_test_.*
+          - .*_debug_.*
+
+  transform:
+    metric_statements:
+      - context: datapoint
+        statements:
+          - set(attributes["normalized"], true)
+
+exporters:
+  azuremonitor:
+    connection_string: ${APPLICATIONINSIGHTS_CONNECTION_STRING}
+    maxbatchsize: 100
+    maxbatchinterval: 10s
+
+  prometheus:
+    endpoint: 0.0.0.0:8889
+    namespace: azure_ops
+
+  logging:
+    verbosity: detailed
+    sampling_initial: 5
+    sampling_thereafter: 200
+
+  otlp:
+    endpoint: ${OTEL_EXPORTER_OTLP_ENDPOINT}
+    tls:
+      insecure: false
+    headers:
+      Authorization: Bearer ${OTEL_AUTH_TOKEN}
+
+extensions:
+  health_check:
+    endpoint: 0.0.0.0:13133
+    path: /health
+
+  zpages:
+    endpoint: 0.0.0.0:55679
+
+  pprof:
+    endpoint: 0.0.0.0:1777
+
+service:
+  extensions: [health_check, zpages, pprof]
+  
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, batch, resourcedetection, attributes]
+      exporters: [azuremonitor, otlp, logging]
+    
+    metrics:
+      receivers: [otlp, prometheus, hostmetrics, azuremonitor]
+      processors: [memory_limiter, batch, resourcedetection, attributes, filter]
+      exporters: [azuremonitor, prometheus, logging]
+    
+    logs:
+      receivers: [otlp]
+      processors: [memory_limiter, batch, resourcedetection, attributes]
+      exporters: [azuremonitor, logging]
+
+  telemetry:
+    logs:
+      level: info
+      development: false
+    metrics:
+      level: detailed
+      address: 0.0.0.0:8888
