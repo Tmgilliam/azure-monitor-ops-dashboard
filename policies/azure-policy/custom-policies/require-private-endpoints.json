@@ -1,0 +1,141 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-08-01/managementGroupDeploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "policyName": {
+      "type": "string",
+      "defaultValue": "require-private-endpoints-for-paas"
+    },
+    "policyDisplayName": {
+      "type": "string",
+      "defaultValue": "Require Private Endpoints for PaaS Services"
+    },
+    "policyDescription": {
+      "type": "string",
+      "defaultValue": "Ensures that PaaS services are configured to use private endpoints for secure connectivity"
+    }
+  },
+  "resources": [
+    {
+      "type": "Microsoft.Authorization/policyDefinitions",
+      "apiVersion": "2023-04-01",
+      "name": "[parameters('policyName')]",
+      "properties": {
+        "displayName": "[parameters('policyDisplayName')]",
+        "description": "[parameters('policyDescription')]",
+        "policyType": "Custom",
+        "mode": "Indexed",
+        "metadata": {
+          "version": "1.0.0",
+          "category": "Network",
+          "preview": false
+        },
+        "parameters": {
+          "effect": {
+            "type": "String",
+            "metadata": {
+              "displayName": "Effect",
+              "description": "Enable or disable the execution of the policy"
+            },
+            "allowedValues": ["Audit", "Deny", "Disabled"],
+            "defaultValue": "Audit"
+          },
+          "excludedResourceTypes": {
+            "type": "Array",
+            "metadata": {
+              "displayName": "Excluded Resource Types",
+              "description": "Resource types to exclude from this policy"
+            },
+            "defaultValue": []
+          }
+        },
+        "policyRule": {
+          "if": {
+            "allOf": [
+              {
+                "field": "type",
+                "in": [
+                  "Microsoft.Storage/storageAccounts",
+                  "Microsoft.KeyVault/vaults",
+                  "Microsoft.Sql/servers",
+                  "Microsoft.DocumentDB/databaseAccounts",
+                  "Microsoft.EventHub/namespaces",
+                  "Microsoft.ServiceBus/namespaces",
+                  "Microsoft.Cache/Redis",
+                  "Microsoft.CognitiveServices/accounts",
+                  "Microsoft.ContainerRegistry/registries",
+                  "Microsoft.OperationalInsights/workspaces"
+                ]
+              },
+              {
+                "field": "type",
+                "notIn": "[parameters('excludedResourceTypes')]"
+              },
+              {
+                "anyOf": [
+                  {
+                    "allOf": [
+                      {
+                        "field": "type",
+                        "equals": "Microsoft.Storage/storageAccounts"
+                      },
+                      {
+                        "field": "Microsoft.Storage/storageAccounts/publicNetworkAccess",
+                        "notEquals": "Disabled"
+                      }
+                    ]
+                  },
+                  {
+                    "allOf": [
+                      {
+                        "field": "type",
+                        "equals": "Microsoft.KeyVault/vaults"
+                      },
+                      {
+                        "field": "Microsoft.KeyVault/vaults/publicNetworkAccess",
+                        "notEquals": "Disabled"
+                      }
+                    ]
+                  },
+                  {
+                    "allOf": [
+                      {
+                        "field": "type",
+                        "equals": "Microsoft.Sql/servers"
+                      },
+                      {
+                        "field": "Microsoft.Sql/servers/publicNetworkAccess",
+                        "notEquals": "Disabled"
+                      }
+                    ]
+                  },
+                  {
+                    "allOf": [
+                      {
+                        "field": "type",
+                        "equals": "Microsoft.OperationalInsights/workspaces"
+                      },
+                      {
+                        "field": "Microsoft.OperationalInsights/workspaces/publicNetworkAccessForIngestion",
+                        "notEquals": "Disabled"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          "then": {
+            "effect": "[parameters('effect')]"
+          }
+        }
+      }
+    }
+  ],
+  "outputs": {
+    "policyDefinitionId": {
+      "type": "string",
+      "value": "[resourceId('Microsoft.Authorization/policyDefinitions', parameters('policyName'))]"
+    }
+  }
+}

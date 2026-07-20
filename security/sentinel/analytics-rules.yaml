@@ -1,0 +1,186 @@
+# Microsoft Sentinel Analytics Rules
+# Enterprise threat detection for Azure Operations Platform
+
+rules:
+  - name: Suspicious VM Restart Pattern
+    description: Detects unusual patterns of VM restarts that may indicate attack or compromise
+    severity: Medium
+    enabled: true
+    query: |
+      AzureActivity
+      | where OperationNameValue == "Microsoft.Compute/virtualMachines/restart/action"
+      | summarize RestartCount = count(), VMs = make_set(Resource) by Caller, bin(TimeGenerated, 1h)
+      | where RestartCount > 5
+      | extend AlertDetails = strcat("Caller ", Caller, " restarted ", RestartCount, " VMs in 1 hour")
+    queryFrequency: PT1H
+    queryPeriod: PT1H
+    triggerOperator: GreaterThan
+    triggerThreshold: 0
+    tactics:
+      - Impact
+      - DefenseEvasion
+    techniques:
+      - T1489
+      - T1562
+    entityMappings:
+      - entityType: Account
+        fieldMappings:
+          - identifier: FullName
+            columnName: Caller
+      - entityType: AzureResource
+        fieldMappings:
+          - identifier: ResourceId
+            columnName: VMs
+
+  - name: Privileged Role Assignment
+    description: Alerts on privileged role assignments in Azure
+    severity: High
+    enabled: true
+    query: |
+      AzureActivity
+      | where OperationNameValue has "Microsoft.Authorization/roleAssignments/write"
+      | where ActivityStatusValue == "Success"
+      | extend RoleDefinitionId = tostring(parse_json(Properties).requestbody)
+      | where RoleDefinitionId has_any ("Owner", "Contributor", "User Access Administrator")
+      | project TimeGenerated, Caller, CallerIpAddress, Resource, RoleDefinitionId
+    queryFrequency: PT15M
+    queryPeriod: PT1H
+    triggerOperator: GreaterThan
+    triggerThreshold: 0
+    tactics:
+      - Persistence
+      - PrivilegeEscalation
+    techniques:
+      - T1098
+      - T1078
+
+  - name: Mass Secret Access
+    description: Detects mass secret retrieval from Key Vault
+    severity: High
+    enabled: true
+    query: |
+      AzureDiagnostics
+      | where ResourceType == "VAULTS"
+      | where OperationName == "SecretGet"
+      | summarize SecretCount = count(), Secrets = make_set(id_s) by CallerIPAddress, identity_claim_upn_s, bin(TimeGenerated, 5m)
+      | where SecretCount > 10
+    queryFrequency: PT5M
+    queryPeriod: PT15M
+    triggerOperator: GreaterThan
+    triggerThreshold: 0
+    tactics:
+      - CredentialAccess
+    techniques:
+      - T1552
+
+  - name: Firewall Rule Modification
+    description: Detects modifications to Azure Firewall rules
+    severity: Medium
+    enabled: true
+    query: |
+      AzureActivity
+      | where OperationNameValue has_any (
+          "Microsoft.Network/azureFirewalls/write",
+          "Microsoft.Network/firewallPolicies/write",
+          "Microsoft.Network/firewallPolicies/ruleCollectionGroups/write"
+        )
+      | where ActivityStatusValue == "Success"
+      | project TimeGenerated, Caller, CallerIpAddress, Resource, OperationNameValue
+    queryFrequency: PT15M
+    queryPeriod: PT1H
+    triggerOperator: GreaterThan
+    triggerThreshold: 0
+    tactics:
+      - DefenseEvasion
+    techniques:
+      - T1562.004
+
+  - name: Azure Monitor Agent Removal
+    description: Detects removal of Azure Monitor Agent from VMs
+    severity: High
+    enabled: true
+    query: |
+      AzureActivity
+      | where OperationNameValue == "Microsoft.Compute/virtualMachines/extensions/delete"
+      | where Properties has_any ("AzureMonitorLinuxAgent", "AzureMonitorWindowsAgent", "MicrosoftMonitoringAgent")
+      | where ActivityStatusValue == "Success"
+      | project TimeGenerated, Caller, CallerIpAddress, Resource, Properties
+    queryFrequency: PT5M
+    queryPeriod: PT1H
+    triggerOperator: GreaterThan
+    triggerThreshold: 0
+    tactics:
+      - DefenseEvasion
+    techniques:
+      - T1562.001
+
+  - name: Brute Force Authentication Attempt
+    description: Detects potential brute force attacks against Azure AD
+    severity: High
+    enabled: true
+    query: |
+      SigninLogs
+      | where ResultType != 0
+      | summarize FailedAttempts = count(), DistinctUsers = dcount(UserPrincipalName) by IPAddress, bin(TimeGenerated, 10m)
+      | where FailedAttempts > 20 or DistinctUsers > 5
+      | extend AlertContext = strcat("IP ", IPAddress, " had ", FailedAttempts, " failed logins across ", DistinctUsers, " users")
+    queryFrequency: PT10M
+    queryPeriod: PT1H
+    triggerOperator: GreaterThan
+    triggerThreshold: 0
+    tactics:
+      - CredentialAccess
+      - InitialAccess
+    techniques:
+      - T1110
+
+  - name: Data Collection Rule Tampering
+    description: Detects unauthorized modifications to Data Collection Rules
+    severity: High
+    enabled: true
+    query: |
+      AzureActivity
+      | where OperationNameValue has_any (
+          "Microsoft.Insights/dataCollectionRules/write",
+          "Microsoft.Insights/dataCollectionRules/delete",
+          "Microsoft.Insights/dataCollectionRuleAssociations/delete"
+        )
+      | where ActivityStatusValue == "Success"
+      | project TimeGenerated, Caller, CallerIpAddress, Resource, OperationNameValue
+    queryFrequency: PT5M
+    queryPeriod: PT1H
+    triggerOperator: GreaterThan
+    triggerThreshold: 0
+    tactics:
+      - DefenseEvasion
+    techniques:
+      - T1562.001
+
+workbooks:
+  - name: Security Operations Overview
+    description: Executive security dashboard for SOC
+    category: security
+
+  - name: Threat Hunting Workbook
+    description: Interactive threat hunting queries
+    category: security
+
+hunting_queries:
+  - name: Unusual Resource Group Deletions
+    description: Find unusual patterns of resource group deletions
+    query: |
+      AzureActivity
+      | where OperationNameValue == "Microsoft.Resources/subscriptions/resourceGroups/delete"
+      | where ActivityStatusValue == "Success"
+      | summarize DeleteCount = count(), ResourceGroups = make_set(Resource) by Caller, bin(TimeGenerated, 1d)
+      | where DeleteCount > 2
+
+  - name: Cross-Region VM Deployments
+    description: Detect VMs deployed in unusual regions
+    query: |
+      AzureActivity
+      | where OperationNameValue == "Microsoft.Compute/virtualMachines/write"
+      | where ActivityStatusValue == "Success"
+      | extend Location = tostring(parse_json(Properties).resourceLocation)
+      | where Location !in ("eastus", "eastus2", "westus", "westus2", "centralus")
+      | project TimeGenerated, Caller, Resource, Location

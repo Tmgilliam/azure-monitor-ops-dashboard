@@ -1,96 +1,300 @@
-# Azure Monitor + Operations Dashboard
+# Azure Enterprise Operations Platform
 
-**Owner:** Dr. Tatianna Gilliam — Cloud & AI Architect (AZ-305 | AI-102 | AZ-104)  
-**Use case:** Operational monitoring for ~1,900 Azure VMs — designed for the people who run the business, not just the engineers who built it.
+**Enterprise-grade Azure monitoring, operations, and platform engineering for ~1,900+ VMs**
+
+**Owner:** Dr. Tatianna Gilliam — Cloud & AI Architect (AZ-305 | AI-102 | AZ-104)
 
 ---
 
-## What This Project Demonstrates
+## Overview
 
-Monitoring is an **operations discipline**, not a dashboard exercise. This project shows how a VP Cloud Architect designs data collection, alerting, visualization, and auto-remediation for a 1,900-server estate — with separate views for executives (status, SLA, trend) and operators (health grid, alert context, recommended action).
+This repository contains a comprehensive Azure operations platform designed for multimillion-dollar enterprise deployments. It implements cutting-edge cloud-native patterns including:
 
-The architecture reflects a decade of operations leadership: 98% inventory accuracy, 97% cycle count accuracy, and 100% shipping accuracy were achieved through visibility systems, disciplined alerting, and clear ownership of exception resolution. The same principles apply to cloud operations.
+- **Zero-Trust Networking** — Hub-spoke topology with Azure Firewall, private endpoints, and network segmentation
+- **AIOps** — ML-powered anomaly detection, predictive scaling, and intelligent alerting
+- **Platform Engineering** — Backstage integration, OpenTelemetry, and self-service infrastructure
+- **FinOps** — Automated cost management, budgets, and optimization recommendations
+- **Chaos Engineering** — Azure Chaos Studio experiments for resilience validation
+- **GitOps** — Infrastructure-as-Code with automated CI/CD pipelines
+
+---
+
+## Architecture
+
+```
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                           ENTERPRISE AZURE PLATFORM                          │
+├─────────────────────────────────────────────────────────────────────────────┤
+│  ┌───────────────┐  ┌───────────────┐  ┌───────────────┐  ┌──────────────┐ │
+│  │   Hub VNet    │  │  Monitoring   │  │   Security    │  │   Compute    │ │
+│  │               │  │    Spoke      │  │    Spoke      │  │    Spoke     │ │
+│  │ • Firewall    │  │               │  │               │  │              │ │
+│  │ • Bastion     │  │ • Log         │  │ • Key Vault   │  │ • 1900+ VMs  │ │
+│  │ • VPN GW      │  │   Analytics   │  │ • Defender    │  │ • AKS        │ │
+│  │ • Private     │  │ • App         │  │ • Sentinel    │  │ • Functions  │ │
+│  │   Endpoints   │  │   Insights    │  │ • Compliance  │  │ • Automation │ │
+│  └───────┬───────┘  └───────┬───────┘  └───────┬───────┘  └──────┬───────┘ │
+│          │                  │                  │                  │         │
+│          └──────────────────┴──────────────────┴──────────────────┘         │
+│                                    │                                         │
+│  ┌─────────────────────────────────┴─────────────────────────────────────┐  │
+│  │                        OBSERVABILITY LAYER                             │  │
+│  │  • OpenTelemetry Collector    • Grafana Dashboards   • AIOps ML       │  │
+│  │  • Data Collection Rules      • KQL Queries          • Anomaly Detect │  │
+│  └───────────────────────────────────────────────────────────────────────┘  │
+└─────────────────────────────────────────────────────────────────────────────┘
+```
 
 ---
 
 ## Repository Structure
 
-| Path | Purpose |
-|------|---------|
-| [`docs/monitoring-architecture.md`](docs/monitoring-architecture.md) | Core monitoring architecture — data, alerting, visualization, automation |
-| [`docs/alert-strategy.md`](docs/alert-strategy.md) | Severity tiers, ownership model, alert fatigue prevention |
-| [`docs/runbook-template.md`](docs/runbook-template.md) | Standard runbook template for operational response |
-| [`docs/design-decisions.md`](docs/design-decisions.md) | Architecture Decision Records (ADRs) |
-| [`workbooks/`](workbooks/) | Azure Monitor Workbooks — executive and operations views |
-| [`bicep/`](bicep/) | Log Analytics workspace, DCR, alert rules, diagnostic settings |
-| [`kql/`](kql/) | Production KQL queries for VM health, performance, and security |
-| [`runbooks/`](runbooks/) | Azure Automation runbooks for alert-driven remediation |
-| [`portfolio/`](portfolio/) | Case study, interview talk track, resume bullets |
+```
+├── infra/                          # Infrastructure as Code
+│   ├── bicep/                      # Bicep modules and deployments
+│   │   ├── main.bicep              # Subscription-scope main deployment
+│   │   ├── modules/
+│   │   │   ├── monitoring/         # Log Analytics, App Insights, DCR, alerts
+│   │   │   ├── networking/         # Hub-spoke, Firewall, Bastion, DNS
+│   │   │   ├── security/           # Key Vault, Defender, compliance
+│   │   │   ├── compute/            # Automation, Functions, Chaos Studio
+│   │   │   ├── identity/           # Managed identities, RBAC, federation
+│   │   │   └── governance/         # Azure Policy, budgets, cost management
+│   │   └── environments/           # Environment-specific parameters
+│   │       ├── dev/
+│   │       ├── staging/
+│   │       └── prod/
+│   └── terraform/                  # Terraform alternative (modules mirrored)
+│
+├── src/                            # Application code
+│   └── functions/                  # Azure Functions for auto-remediation
+│       ├── alert-processor/        # Alert enrichment and routing
+│       ├── auto-remediation/       # Self-healing automation
+│       └── cost-optimizer/         # FinOps automation
+│
+├── observability/                  # Observability configurations
+│   ├── opentelemetry/              # OTel collector config
+│   ├── grafana-dashboards/         # Grafana dashboard JSON
+│   └── prometheus-rules/           # Prometheus alerting rules
+│
+├── platform-engineering/           # Platform engineering artifacts
+│   ├── backstage/                  # Service catalog definitions
+│   ├── crossplane/                 # Kubernetes-native IaC
+│   └── argo-workflows/             # GitOps workflow templates
+│
+├── security/                       # Security configurations
+│   ├── sentinel/                   # Microsoft Sentinel analytics rules
+│   ├── defender/                   # Defender for Cloud policies
+│   └── compliance/                 # Compliance frameworks
+│
+├── policies/                       # Policy as Code
+│   ├── opa/                        # Open Policy Agent Rego policies
+│   └── azure-policy/               # Custom Azure Policy definitions
+│
+├── chaos-engineering/              # Resilience testing
+│   ├── azure-chaos-studio/         # Chaos experiments
+│   └── litmus/                     # Litmus chaos experiments
+│
+├── finops/                         # Financial operations
+│   ├── budgets/                    # Budget definitions
+│   ├── recommendations/            # Cost optimization rules
+│   └── reports/                    # Cost reporting templates
+│
+├── aiops/                          # AI for Operations
+│   ├── anomaly-detection/          # ML pipeline for anomaly detection
+│   ├── intelligent-alerts/         # Smart alert correlation
+│   └── predictive-scaling/         # Capacity prediction models
+│
+├── .github/workflows/              # CI/CD pipelines
+│   ├── infrastructure-deploy.yml   # IaC deployment pipeline
+│   └── function-app-deploy.yml     # Function App deployment
+│
+├── scripts/                        # Operational scripts
+│   ├── deployment/                 # Deployment automation
+│   ├── migration/                  # Migration utilities
+│   └── maintenance/                # Maintenance runbooks
+│
+├── docs/                           # Documentation
+├── bicep/                          # Legacy Bicep (monitoring-specific)
+├── kql/                            # Production KQL queries
+├── workbooks/                      # Azure Monitor Workbooks
+└── runbooks/                       # Azure Automation runbooks
+```
 
 ---
 
 ## Quick Start
 
-### Deploy Log Analytics workspace and data collection
+### Prerequisites
+
+- Azure CLI 2.50+ with Bicep extension
+- Azure subscription with Contributor access
+- GitHub Actions or Azure DevOps for CI/CD
+
+### Development Environment
 
 ```bash
-az deployment group create \
-  --resource-group rg-monitoring-prod \
-  --template-file bicep/log-analytics-workspace.bicep \
-  --parameters \
-    workspaceName=law-ops-prod-eastus \
-    retentionInDays=90 \
-    vmResourceGroupName=rg-vms-prod
+# Open in VS Code with Dev Container
+code .
+
+# Or manually install dependencies
+az bicep install
+pip install -r src/functions/requirements.txt
 ```
 
-### Deploy alert rules
+### Deploy Infrastructure
 
 ```bash
-az deployment group create \
-  --resource-group rg-monitoring-prod \
-  --template-file bicep/alert-rules.bicep \
-  --parameters \
-    logAnalyticsWorkspaceName=law-ops-prod-eastus \
-    actionGroupId=/subscriptions/<sub-id>/resourceGroups/rg-monitoring-prod/providers/Microsoft.Insights/actionGroups/ag-ops-oncall
+# Validate templates
+./scripts/deployment/validate-and-deploy.sh -e dev -a validate
+
+# Preview changes (what-if)
+./scripts/deployment/validate-and-deploy.sh -e dev -a what-if
+
+# Deploy to development
+./scripts/deployment/validate-and-deploy.sh -e dev -a deploy
+
+# Deploy to production (requires confirmation)
+./scripts/deployment/validate-and-deploy.sh -e prod -a deploy
 ```
 
-### Deploy diagnostic settings (platform logs)
+### Using Azure CLI Directly
 
 ```bash
-az deployment group create \
-  --resource-group rg-monitoring-prod \
-  --template-file bicep/diagnostic-settings.bicep \
-  --parameters \
-    targetResourceId=<resource-id> \
-    logAnalyticsWorkspaceId=<workspace-resource-id>
+# Deploy to dev environment
+az deployment sub create \
+  --location eastus \
+  --template-file infra/bicep/main.bicep \
+  --parameters infra/bicep/environments/dev/main.bicepparam
+
+# Deploy to production
+az deployment sub create \
+  --location eastus \
+  --template-file infra/bicep/main.bicep \
+  --parameters infra/bicep/environments/prod/main.bicepparam
 ```
-
-### Import workbooks
-
-Upload `workbooks/vm-health-workbook.json` and `workbooks/ops-summary-workbook.json` via Azure Portal → Monitor → Workbooks → + New → Advanced Editor → paste JSON.
 
 ---
 
-## Dashboard Audience Model
+## Key Features
+
+### 1. Zero-Trust Networking
+
+- **Hub-Spoke Topology** — Centralized connectivity with Azure Firewall
+- **Private Endpoints** — All PaaS services use private connectivity
+- **Network Segmentation** — Isolated workload subnets with NSGs
+- **Azure Bastion** — Secure VM access without public IPs
+
+### 2. Enterprise Monitoring
+
+- **Log Analytics** — Central telemetry with 365-day retention (prod)
+- **Azure Monitor Agent** — Modern data collection with DCR
+- **Application Insights** — Distributed tracing with workspace integration
+- **Microsoft Sentinel** — SIEM for security analytics (prod)
+
+### 3. AIOps & Intelligent Operations
+
+- **Anomaly Detection** — ML-powered detection using Isolation Forest, Prophet, LSTM
+- **Predictive Alerts** — Pattern-based alerting for memory leaks, CPU anomalies
+- **Auto-Remediation** — Function Apps for self-healing automation
+- **Smart Correlation** — Multi-metric anomaly detection
+
+### 4. Platform Engineering
+
+- **Backstage Catalog** — Service discovery and documentation
+- **OpenTelemetry** — Vendor-neutral observability
+- **GitOps Workflows** — Automated infrastructure provisioning
+- **Dev Containers** — Consistent development environments
+
+### 5. Security & Compliance
+
+- **Defender for Cloud** — Workload protection with P2 plan
+- **Azure Policy** — Governance enforcement at scale
+- **OPA Policies** — Pre-deployment compliance validation
+- **Sentinel Analytics** — Threat detection rules
+
+### 6. FinOps & Cost Management
+
+- **Budgets** — Multi-level budget alerts (50%, 75%, 90%, 100%)
+- **Tagging Enforcement** — Required tags via Azure Policy
+- **Cost Optimization** — Automated recommendations
+
+### 7. Chaos Engineering
+
+- **Azure Chaos Studio** — VM CPU stress, shutdown experiments
+- **Resilience Validation** — Automated fault injection
+- **Recovery Testing** — DR procedure validation
+
+---
+
+## Environment Configuration
+
+| Parameter | Dev | Staging | Production |
+|-----------|-----|---------|------------|
+| Zone Redundancy | No | No | Yes |
+| Private Endpoints | No | Yes | Yes |
+| Log Retention | 30 days | 90 days | 365 days |
+| Chaos Engineering | Yes | Yes | No |
+| AIOps | Yes | Yes | Yes |
+| Sentinel | No | No | Yes |
+| Daily Quota | 10 GB | 50 GB | 100 GB |
+
+---
+
+## CI/CD Pipelines
+
+### Infrastructure Pipeline
+
+Triggered on changes to `infra/` directory:
+
+1. **Validate** — Bicep lint and build
+2. **Security Scan** — Checkov and Microsoft Security DevOps
+3. **What-If** — Preview deployment changes
+4. **Deploy Dev** — Automatic on main branch
+5. **Deploy Staging** — Manual approval
+6. **Deploy Production** — Manual approval with environment protection
+
+### Function App Pipeline
+
+Triggered on changes to `src/functions/`:
+
+1. **Build** — Package Python functions
+2. **Test** — Unit and integration tests
+3. **Deploy Dev** — Automatic
+4. **Deploy Staging** — With smoke tests
+5. **Deploy Production** — Blue-green with slot swap
+
+---
+
+## Monitoring Dashboard Audience Model
 
 | Audience | View | Questions Answered |
 |----------|------|-------------------|
-| **Executive** | Ops Summary Workbook | Are we healthy? How many incidents? Are we meeting SLA? |
-| **Operations** | VM Health Workbook | Which VMs need attention? What is the trend? What action do I take? |
-| **Capacity Planning** | Capacity tab in VM Health Workbook | Where is growth? When do we run out of headroom? |
-
-> Engineers want every metric. Operators need status, trend, and recommended action. Executives need a green/yellow/red answer with confidence. This project builds all three — deliberately separated.
-
----
-
-## Interview Context
-
-This project supports VP Cloud Architect conversations where leadership asks: *"How would you set up monitoring for our 1,900-server environment?"* See [`portfolio/case-study.md`](portfolio/case-study.md) and [`portfolio/interview-talk-track.md`](portfolio/interview-talk-track.md).
+| **Executive** | Ops Summary | Are we healthy? SLA? Incident count? |
+| **Operations** | VM Health Grid | Which VMs need attention? Trend? Action? |
+| **Security** | Sentinel Overview | Threats? Compliance? Vulnerabilities? |
+| **FinOps** | Cost Dashboard | Spend vs budget? Optimization opportunities? |
 
 ---
 
-## Certifications Referenced
+## Contributing
 
-- **AZ-305** — Azure Solutions Architect (monitoring architecture, Landing Zone integration)
-- **AI-102** — Azure AI Engineer (anomaly detection, intelligent alerting patterns)
-- **AZ-104** — Azure Administrator (Log Analytics, alerts, Automation, Workbooks)
+1. Create a feature branch from `main`
+2. Make changes following the existing patterns
+3. Run validation: `./scripts/deployment/validate-and-deploy.sh -e dev -a validate`
+4. Submit PR with infrastructure what-if output
+5. Wait for CI checks and approval
+
+---
+
+## License
+
+MIT License — See [LICENSE](LICENSE) for details.
+
+---
+
+## Contact
+
+**Dr. Tatianna Gilliam**  
+Cloud & AI Architect | AZ-305 | AI-102 | AZ-104  
+Platform Engineering Lead
